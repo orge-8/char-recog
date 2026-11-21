@@ -989,7 +989,11 @@ class CharacterRecognition(MaiBotPlugin):
 
     @Tool(
         "recognize_character_image",
-        description="识别消息中的图片包含哪些角色（仅覆盖已启用模型的角色）；可指定单个角色，缺省返回全部已启用角色的得分。",
+        description=(
+            "识别消息中的图片包含哪些角色（仅覆盖已启用模型的角色）；可指定单个角色，缺省返回全部已启用角色的得分。"
+            "消息中已附带的「提示：此图中的角色看起来很可能是 …」即为本插件的识别结论（仅报最高分角色），"
+            "该提示存在时无需调用本工具重复核验同一图片；仅在需要完整角色得分、平手判定或提示未覆盖的图片时使用。"
+        ),
         parameters=[
             ToolParameterInfo(
                 name="message_id", param_type=ToolParamType.STRING, description="当前聊天中的真实消息ID", required=True
