@@ -427,3 +427,25 @@ def test_pages_do_not_use_the_host_14_removed_placement_field():
     offenders = [page["id"] for page in data["pages"] if "placement" in page]
     assert not offenders, f"这些页面仍使用已停用的 placement：{offenders}"
 
+
+def test_pages_declare_no_focus_ring():
+    """0.8.4 removed the focus outline; re-adding it needs a decision, not a diff.
+
+    The host ships `:focus,:focus-visible{outline:none!important}` into every
+    custom page (dashboard `lib/plugin-page-theme.ts`). A plugin rule without
+    `!important` loses on cascade origin regardless of specificity, so the old
+    `a:focus-visible,input[type=checkbox]:focus-visible{outline:2px solid ...}`
+    never rendered. Deleting it changes nothing on screen and stops the file
+    from promising a focus affordance it cannot deliver.
+
+    Keyboard review is unaffected: the current capture group is marked by the
+    `.capture-thumb.active` border driven by the `captureFocus` JS variable, not
+    by CSS focus, and the 1/2/Space/U shortcuts do not move focus at all.
+    """
+    for name in ["index", *PAGES]:
+        html = (ROOT / "webui" / f"{name}.html").read_text(encoding="utf-8")
+        assert "focus-visible" not in html, f"{name}.html 又出现了 focus-visible 规则"
+        assert not re.search(r"outline\s*:\s*(?!none)[^;}]*", html), (
+            f"{name}.html 出现非 none 的 outline 声明"
+        )
+

@@ -1,5 +1,29 @@
 # 更新日志
 
+## 0.8.4 · 2026-11-23（删除永不生效的焦点环声明，页面渲染零变化）
+
+只删一条 CSS 声明，识别逻辑、提示文案、阈值、缓存与键盘工作流均不变。
+
+- **删了什么**：`webui/index.html` 里的
+  `a:focus-visible,input[type=checkbox]:focus-visible{outline:2px solid var(--accent)}`，
+  并跑 `python webui/build.py` 让 6 个生成页同步。
+- **为什么删而不是修**：宿主往每个 custom 页注入
+  `:focus,:focus-visible{outline:none!important;--tw-ring-shadow:0 0 #0000!important;…}`
+  （1.4.8 `dashboard/src/lib/plugin-page-theme.ts:136`）。CSS 层叠**先比 `!important`
+  级别，再比特异性**，插件这条不带 `!important`，即使 `a:focus-visible` 特异性
+  (0,1,1) 高于宿主 (0,1,0) 也必输 ⇒ 这条规则**从来没有渲染过**。删掉它屏幕上
+  一个像素都不变，只是不再让源文件承诺一个交付不了的焦点提示。
+- **键盘工作流不受影响（已逐条核实）**：待确认队列「当前第几组」的可见标记来自
+  JS 变量 `captureFocus` → `.capture-thumb.active` 的边框变色，**不是** CSS 焦点环；
+  全文无任何 `.focus()` 调用；`1`/`2`/空格/`u` 快捷键（`index.html:873-883`）
+  不移动焦点。唯一残留：用 Tab 逐个跳缩略图时看不出停在哪一格——这是宿主
+  全局 outline:none 的既有行为，本版未改变它。
+- **守护**：`tests/test_webui_contract.py::test_pages_declare_no_focus_ring`
+  断言 index + 6 个生成页都不含 `focus-visible`、且无非 `none` 的 outline 声明，
+  防止以后随手加回一条同样无效的规则。
+- **顺带提交**：`_manifest.json` 的 description 精简（插件中心字数限制）此前
+  已在工作区改好但未提交，随本版一并入库；文案变更不影响任何运行时行为。
+
 ## 0.8.3 · 2026-11-21（工具描述声明提示等价，消除冗余核验调用）
 
 仅改 `recognize_character_image` 的 description 文案，识别逻辑、提示文案、
