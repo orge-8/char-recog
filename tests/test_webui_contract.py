@@ -449,3 +449,167 @@ def test_pages_declare_no_focus_ring():
             f"{name}.html 出现非 none 的 outline 声明"
         )
 
+
+# ---------------------------------------------------------------------------
+# 0.9.0 自定义下拉 + 派生圆角钳位 + 方角主题跟随
+# ---------------------------------------------------------------------------
+
+CR_SELECT_IDS = (
+    "character-select", "image-filter", "capture-character", "input-size",
+    "job-scope", "job-state", "report-select", "report-compare-select",
+)
+
+
+def test_derived_radius_is_clamped():
+    """派生圆角必须钳住，其余裸令牌引用保持原样。
+
+    宿主 ``--maibot-radius`` 是**无条件注入**的（从 dashboard 卡片实测采样），
+    官方三风格分别为 8px / 0px / 4px。所以 ``calc(var(--maibot-radius) - 3px)``
+    在千禧风下算出 -3px：``border-radius`` 不继承，非法值使整条声明被丢弃后
+    取初始值 0 —— 在方角主题下碰巧仍是方角，是**隐患不是现症**。
+    ``max(0px, ...)`` 让两种模式下都是合法值。
+    """
+    for name in ["index", *PAGES]:
+        html = (ROOT / "webui" / f"{name}.html").read_text(encoding="utf-8")
+        assert not re.search(
+            r"border-radius:\s*calc\(var\(--maibot-radius\)\s*-", html
+        ), f"{name}.html 仍有未钳住的负值 calc"
+
+
+def test_native_selects_are_kept_as_data_carriers():
+    """★ 8 个原生 select 必须留在 DOM 里当数据载体，不能被 div 取代。
+
+    业务 JS 有 20+ 处 ``.value`` / ``.innerHTML`` / ``.options`` / ``.onchange``
+    读写。保留原生元素后这些逻辑一行都不用改；换成 div 就要全部重写。
+    """
+    for name in ["index", *PAGES]:
+        html = (ROOT / "webui" / f"{name}.html").read_text(encoding="utf-8")
+        for select_id in CR_SELECT_IDS:
+            assert re.search(
+                r"<select[^>]*id=\"" + select_id + r"\"", html
+            ), f"{name}.html 丢了原生 select#{select_id}"
+        listed = re.search(r"const CR_SELECTS = \[([^\]]*)\]", html)
+        assert listed, f"{name}.html 缺少 CR_SELECTS 清单"
+        for select_id in CR_SELECT_IDS:
+            assert select_id in listed.group(1), (
+                f"{name}.html 的 CR_SELECTS 漏了 {select_id}（该下拉不会被挂载）"
+            )
+
+
+def test_idl_property_setters_are_intercepted():
+    """★ value / hidden / disabled 是 IDL 属性，赋值不改 attribute。
+
+    MutationObserver 抓不到它们，必须覆盖实例访问器。真实浏览器验收正是靠
+    这条抓出 3 个漏同步（面板文案不更新 / 该隐藏的没隐藏 / 该禁用的还能点）。
+    删掉任何一个都会让对应行为静默失效。
+    """
+    for name in ["index", *PAGES]:
+        html = (ROOT / "webui" / f"{name}.html").read_text(encoding="utf-8")
+        loop = re.search(r"for \(const key of \[([^\]]*)\]\)", html)
+        assert loop, f"{name}.html 缺少 IDL 访问器拦截循环"
+        for key in ("value", "hidden", "disabled"):
+            assert f"'{key}'" in loop.group(1), (
+                f"{name}.html 的拦截清单漏了 {key}"
+            )
+        assert "HTMLSelectElement.prototype" in html
+        assert "HTMLElement.prototype" in html, "hidden 挂在 HTMLElement 原型上"
+        assert "Object.defineProperty(select, key" in html
+
+
+def test_option_click_dispatches_bubbling_change():
+    """面板选中必须写回原生 value 并派发**冒泡** change。
+
+    业务既有 ``.onchange`` 属性处理器，document 上还有 change 委托；
+    不冒泡就只触发前者，委托那条静默失效。
+    """
+    for name in ["index", *PAGES]:
+        html = (ROOT / "webui" / f"{name}.html").read_text(encoding="utf-8")
+        assert "select.dispatchEvent(new Event('change', { bubbles: true }))" in html, (
+            f"{name}.html 选中后没有派发冒泡 change"
+        )
+
+
+def test_native_selects_are_out_of_tab_order():
+    """原生 select 视觉隐藏且移出 Tab 序列 —— 键盘选择能力消失是明示的取舍。
+
+    0.9.0 裁决「换观感、不要无障碍」。这条断言把该行为钉住：
+    若将来要恢复键盘能力，必须显式改这条用例，而不是悄悄改回去。
+    """
+    for name in ["index", *PAGES]:
+        html = (ROOT / "webui" / f"{name}.html").read_text(encoding="utf-8")
+        assert "select.tabIndex = -1" in html, f"{name}.html 原生 select 未移出 Tab 序列"
+        assert "pointer-events:none" in html, f"{name}.html 原生 select 未禁用指针"
+
+
+def test_hardcoded_option_palette_is_gone():
+    """原先写死的白底蓝字弹层配色必须删净，面板配色全部取自令牌。
+
+    写死 ``#ffffff`` 底 + ``#24292f`` 字在深色模式下刺眼，也不跟随主题。
+    只扫真实声明，注释里提到这些色值不算违规。
+    """
+    for name in ["index", *PAGES]:
+        html = (ROOT / "webui" / f"{name}.html").read_text(encoding="utf-8")
+        style = html.split("</style>")[0]
+        style = re.sub(r"/\*.*?\*/", "", style, flags=re.S)
+        for color in ("#24292f", "#0b57d0"):
+            assert color not in style, f"{name}.html 样式里仍有写死的 {color}"
+        assert "#character-select option" not in style, (
+            f"{name}.html 仍在给原生 option 写死配色"
+        )
+
+
+def test_custom_panel_colors_come_from_tokens():
+    """面板/触发器/选项的底色与文字色必须来自令牌，不能写死。"""
+    for name in ["index", *PAGES]:
+        style = (ROOT / "webui" / f"{name}.html").read_text(
+            encoding="utf-8").split("</style>")[0]
+        for selector in (".cr-trigger{", ".cr-panel{"):
+            index = style.index(selector)
+            body = style[index:style.index("}", index)]
+            assert "var(--surface)" in body, f"{name}.html {selector} 底色未用令牌"
+            assert "var(--ink)" in body, f"{name}.html {selector} 文字色未用令牌"
+
+
+def test_shape_layer_is_fully_gated():
+    """方角跟随层每条直角声明都必须带门控，否则没装主题时外观会变。"""
+    gate = "html[data-ef-page='on']"
+    for name in ["index", *PAGES]:
+        style = (ROOT / "webui" / f"{name}.html").read_text(
+            encoding="utf-8").split("</style>")[0]
+        assert gate in style, f"{name}.html 缺少方角跟随层门控"
+        for line in style.splitlines():
+            if re.search(r"border-radius:\s*0\s*[;}]", line):
+                assert gate in line, f"{name}.html 直角声明没门控: {line.strip()[:120]}"
+
+
+def test_probe_and_dropdown_identical_across_pages():
+    """★ CSP 禁外链 ⇒ 每页内联一份，七页副本必须逐字节一致。
+
+    漏改一页那页就静默不跟随主题 / 下拉行为不一致，不报错、极难发现。
+    """
+    def segment(name, start, end):
+        text = (ROOT / "webui" / f"{name}.html").read_text(encoding="utf-8")
+        head = text.index(start)
+        return text[head:text.index(end, head)]
+
+    for start, end in (
+        ("const CR_SELECTS = [", "/* ---------- 方角主题能力探测"),
+        ("var EF_WIDE_LATIN", "// 宿主 SDK 握手是全部数据的唯一入口"),
+    ):
+        base = segment("index", start, end)
+        for name in PAGES:
+            assert segment(name, start, end) == base, (
+                f"{name}.html 的内联副本与 index.html 不一致（build.py 未重跑？）"
+            )
+
+
+def test_probe_uses_capability_not_brand():
+    """探测按能力（界面长什么样），不按品牌；必须监听 context 事件。"""
+    for name in ["index", *PAGES]:
+        html = (ROOT / "webui" / f"{name}.html").read_text(encoding="utf-8")
+        for key in ("--maibot-radius", "--maibot-font-body", "maibot:context",
+                    "data-ef-page", "removeAttribute", "document.fonts.ready"):
+            assert key in html, f"{name}.html 探测缺少要素: {key}"
+        assert not re.search(
+            r"(?:dataset|context)\s*(?:\.|\[\s*['\"])dashboardStyle", html
+        ), f"{name}.html 不得读 dashboardStyle 判主题品牌"

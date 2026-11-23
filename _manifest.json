@@ -1,6 +1,6 @@
 {
   "manifest_version": 2,
-  "version": "0.8.4",
+  "version": "0.9.0",
   "name": "角色识别",
   "description": "识别收到图片中的动漫角色并注入上下文提示，让 bot 知道图里是谁。按角色标注、训练与版本管理（每角色一个二分类模型），WebUI 上传标注。基于 SengokuCola/MaiSelfPlugin 泛化改造。",
   "author": {

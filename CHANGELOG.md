@@ -1,5 +1,75 @@
 # 更新日志
 
+## 0.9.0 · 2026-11-23（八个下拉换自定义面板 · 键盘选择能力移除）
+
+适配「方角工业风」主题（endfield-theme）的形状与配色。**识别逻辑、提示文案、
+阈值、缓存、标注快捷键（1 / 2 / 空格 / U）全部不变。**
+
+### ⚠ 行为变更（明示取舍，不是遗漏）
+
+- **下拉的键盘操作能力消失**。原先 8 个原生 `<select>` 支持 Tab 聚焦 + 方向键选择；
+  换成自定义面板后原生元素被视觉隐藏并移出 Tab 序列（`tabIndex = -1`），
+  **只能用鼠标点选**。这是本版明确裁决过的取舍（换观感、不要无障碍要求）。
+  若将来要恢复键盘能力，`test_native_selects_are_out_of_tab_order` 会拦住，
+  必须显式改那条用例而不是悄悄改回去。
+- **标注页快捷键不受影响**：`1 / 2 / 空格 / U` 与 `.capture-thumb.active`
+  的焦点边框由 JS 变量 `captureFocus` 驱动，与下拉无关，全部照旧。
+
+### 变更
+
+- **8 个下拉统一换成跟随令牌的自定义面板**：角色、查看范围、角色范围、输入尺寸、
+  任务范围、任务状态、报告选择、报告对比。
+  **实现方式：原生 `<select>` 保留在 DOM 里当数据载体**（视觉隐藏 + `pointer-events:none`），
+  外面套一层 `.cr-select` 面板驱动它。这样业务 JS 里 20+ 处
+  `.value` / `.innerHTML` / `.options` / `.onchange` / `.hidden` 读写**一行都不用改**：
+  - 用户点面板 → 写回 `select.value` → 派发**冒泡** `change` → 既有 `.onchange` 原样触发；
+  - 业务重写 `innerHTML` → `MutationObserver` 感知 → 面板选项重建；
+  - 业务写 `.value` / `.hidden` / `.disabled` → **实例访问器拦截** → 面板同步。
+- **删掉写死的弹层配色**：`#character-select option{color:#24292f;background:#ffffff}`
+  与 `:checked{color:#0b57d0}`。原先固定白底深字是为了避免浅色文字落在白色原生弹层上
+  不可读；现在面板底色/文字色全部取自 `var(--surface)` / `var(--ink)`，
+  深色模式与方角主题下自动跟随，不再需要写死。
+- **派生圆角钳位（1 处）**：`.capture-thumb img` 的
+  `calc(var(--maibot-radius) - 3px)` → `max(0px, calc(...))`。
+- **方角主题跟随**：能力探测（圆角令牌归零 **且** 字体族含宽体拉丁 `saira|bahnschrift`，
+  两条都中才认）命中后给 `<html>` 挂 `data-ef-page="on"`，压平触发器与面板圆角。
+  按能力判不按品牌判——宿主装主题时 `dashboardStyle` 仍是 `modern`。
+
+### 事实更正（上一版 CHANGELOG 与调研结论中的错误）
+
+- 此前判断「char-recog 用裸 `var(--maibot-radius)` 且无回退值 ⇒ 没装主题时变量不存在
+  ⇒ 所有圆角一直是 0（现症）」**是错的**。宿主 `lib/plugin-page-theme.ts:95-118`
+  的令牌是**无条件注入**的：从 dashboard 自己的卡片/按钮上 `getComputedStyle` 实测采样，
+  与装没装主题无关。官方三风格卡片圆角分别是 **8px（modern）/ 0px（millennium）/
+  4px（future-retro）**（`lib/theme/tokens.ts:254/558/431`，Card 用 `rounded-lg`）。
+  所以没装主题时圆角**一直是正常的 8px**。真正的问题只有那 1 处减法在千禧风下算出
+  `-3px` ⇒ **隐患，不是现症**。其余 10 处裸引用**保持原样未动**。
+
+### 验证
+
+- **真实浏览器验收 27/27**：headless Edge + 真实 iframe + 真实沙箱 + 真实 CSP +
+  最小宿主桥桩，逐项验证挂载数、Tab 序列、点选写回、`change` 冒泡到业务、
+  `.value` / `innerHTML` / `.hidden` / `.disabled` 四种同步、单面板互斥、
+  圆角实际计算值（8px→5px、0px→0px）、探测命中与三种官方风格不误判。
+  **★ 这一步抓出 3 个静态测试证明不了的真 bug**：`value` / `hidden` / `disabled`
+  都是 IDL 属性，赋值**不改 attribute**，`MutationObserver` 抓不到 ⇒
+  面板文案不更新 / 该隐藏的没隐藏 / 该禁用的还能点。修法是覆盖实例访问器。
+- **反向验证 12/12**：逐项注入缺陷（拆钳位 / 删原生 select / 清单漏项 /
+  拦截清单漏 hidden 或 disabled / change 不冒泡 / 恢复 Tab / 重写死配色 /
+  面板底色写死 / 门控泄漏 / 改按品牌探测 / 生成页与源漂移），全部抓住，恢复后逐字节一致。
+- **「未装主题外观不变」机器证明**：剥掉门控规则后抽 `(选择器,属性,值)` 三元组做集合差
+  —— **非下拉部分净新增 0 / 净删除 0**（522 条声明），差异只有 1 对 `max()` 包装，
+  在官方 8px / 4px 下计算等价；下拉部分删 4 条写死配色、新增 73 条**全部属 `.cr-*` 新组件**。
+- 新增 10 个静态用例（`tests/test_webui_contract.py` 27 passed）；
+  全量 **449 passed / 15 skipped**，门禁 `check_plugin` PASS 75 / WARN 14 / FAIL 0、
+  `smoke_test` PASS、`pytest` PASS。
+
+### 环境备注
+
+- 门禁 `pytest` 步骤不带 `--basetemp`，会走系统默认临时目录；该目录累积了 199 个
+  历史残留文件，pytest 收尾清理时触发批量删除确认导致进程被拦停、门禁误记 FAIL。
+  **与本轮改动无关**。用 `PYTEST_ADDOPTS="--basetemp=<新目录>"` 跑门禁即 3 PASS 全绿。
+
 ## 0.8.4 · 2026-11-23（删除永不生效的焦点环声明，页面渲染零变化）
 
 只删一条 CSS 声明，识别逻辑、提示文案、阈值、缓存与键盘工作流均不变。

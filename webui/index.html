@@ -16,10 +16,28 @@
 
 #device-buttons > [hidden]{display:none}
 
-/* 原生下拉弹层固定为白底深字，避免主题浅色文字在白色弹层上不可读 */
+/* 自定义下拉：原生 <select> 保留为数据载体（视觉隐藏），外面套一层跟随令牌的面板。
+   这样 .value / .innerHTML / .options / .onchange 全部照常工作，业务 JS 零改动。
+   ⚠ 代价：原生 select 不再接收 Tab，键盘选择能力消失（0.9.0 明示的行为变更）。
+   原先写死的白底蓝字弹层配色（#24292f / #ffffff / #0b57d0）随之删除 —— 面板配色
+   全部取自令牌，深色模式与方角主题下都自动跟随。 */
 #character-select{min-width:110px}
-#character-select option{color:#24292f;background:#ffffff}
-#character-select option:checked{color:#0b57d0;font-weight:600}
+.cr-select{position:relative;display:inline-block;max-width:100%}
+.cr-select>select.cr-native{position:absolute;inset:0;width:100%;height:100%;opacity:0;pointer-events:none;margin:0}
+.cr-select>select.cr-native[hidden]{display:none}
+.cr-trigger{display:inline-flex;align-items:center;justify-content:space-between;gap:8px;width:100%;min-width:0;padding:8px 12px;font:inherit;text-align:left;cursor:pointer;border:1px solid var(--line);border-radius:var(--maibot-radius);background:var(--surface);color:var(--ink)}
+.cr-trigger:disabled{opacity:.5;cursor:not-allowed}
+.cr-trigger-text{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;min-width:0}
+.cr-caret{flex:none;width:0;height:0;border-left:4px solid transparent;border-right:4px solid transparent;border-top:5px solid currentColor;opacity:.65}
+.cr-select[data-open="true"] .cr-caret{transform:rotate(180deg)}
+.cr-panel{position:absolute;z-index:60;top:calc(100% + 4px);left:0;min-width:100%;max-height:260px;overflow:auto;padding:4px;border:1px solid var(--line);border-radius:var(--maibot-radius);background:var(--surface);color:var(--ink);box-shadow:0 8px 24px rgb(0 0 0 / 18%)}
+.cr-panel[hidden]{display:none}
+.cr-option{display:block;width:100%;padding:6px 10px;border:0;border-radius:max(0px,calc(var(--maibot-radius) - 3px));background:transparent;color:inherit;font:inherit;text-align:left;cursor:pointer;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.cr-option:hover{background:var(--soft)}
+.cr-option[aria-selected="true"]{background:var(--accent-soft);color:var(--ink);font-weight:600}
+.cr-empty{padding:6px 10px;color:var(--muted);font-size:12px}
+/* 方角主题下压平触发器与面板；选项圆角已由 max() 钳位天然归零 */
+html[data-ef-page='on'] .cr-trigger,html[data-ef-page='on'] .cr-panel{border-radius:0}
 
 #image-grid.gallery{grid-template-columns:repeat(auto-fill,minmax(200px,1fr));gap:10px}
 #image-grid .picture{padding:0;min-width:0}#image-grid .picture-media{height:140px;padding:4px}
@@ -51,7 +69,7 @@
 .capture-actions select{padding:9px 8px;font-size:12px}
 .capture-strip{display:flex;gap:8px;overflow:auto;padding:2px 2px 12px;margin-top:16px}
 .capture-thumb{flex:0 0 66px;height:66px;padding:2px;border:2px solid transparent;border-radius:var(--maibot-radius);background:var(--soft);cursor:pointer}
-.capture-thumb img{width:100%;height:100%;object-fit:cover;border-radius:calc(var(--maibot-radius) - 3px)}
+.capture-thumb img{width:100%;height:100%;object-fit:cover;border-radius:max(0px,calc(var(--maibot-radius) - 3px))}
 .capture-thumb.active{border-color:var(--accent)}
 .capture-thumb.skipped{opacity:.35}
 @media(max-width:900px){.capture-card{grid-template-columns:1fr}.capture-media{min-height:240px}}
@@ -1007,6 +1025,156 @@ if (HOME_PAGE === 'capture') {
   if (label) label.hidden = true;
   $('character-select').hidden = true;
 }
+
+/* ---------- 自定义下拉：原生 select 当数据载体，外层面板只负责观感 ----------
+   为什么这么做：8 个下拉在业务 JS 里有 .value / .innerHTML / .options /
+   .onchange / .hidden 共 20+ 处读写。把原生 select 换成 div 就要重写全部逻辑，
+   回归面极大。保留原生元素（视觉隐藏、pointer-events:none）后：
+     · 业务读 .value / .options 照常拿到真值；
+     · 业务写 .innerHTML 重建选项 → MutationObserver 感知 → 面板跟着重建；
+     · 业务写 .value → observer 感知 → 面板高亮与文案跟着更新；
+     · 用户点面板 → 写回 select.value 并派发 change → 既有 .onchange 原样触发。
+   ⚠ 行为变更（0.9.0）：原生 select 不再接收 Tab / 方向键，键盘选择能力消失。
+     这是明确裁决过的取舍（换观感、不要无障碍），不是遗漏。
+   ⚠ 本段与探测段在七页逐字节一致（由 build.py 从 index.html 生成）。 */
+const CR_SELECTS = ['character-select','image-filter','capture-character','input-size','job-scope','job-state','report-select','report-compare-select'];
+const crOpen = { current: null };
+function crCloseAll(except) {
+  for (const wrap of document.querySelectorAll('.cr-select')) {
+    if (wrap === except) continue;
+    wrap.dataset.open = 'false';
+    const panel = wrap.querySelector('.cr-panel');
+    if (panel) panel.hidden = true;
+    const trigger = wrap.querySelector('.cr-trigger');
+    if (trigger) trigger.setAttribute('aria-expanded', 'false');
+  }
+  if (!except) crOpen.current = null;
+}
+function crSync(wrap) {
+  const select = wrap.querySelector('select.cr-native');
+  const trigger = wrap.querySelector('.cr-trigger');
+  const text = wrap.querySelector('.cr-trigger-text');
+  const panel = wrap.querySelector('.cr-panel');
+  if (!select || !trigger || !text || !panel) return;
+  const options = [...select.options];
+  const active = options.find(option => option.value === select.value);
+  text.textContent = active ? active.textContent : (options[0]?.textContent ?? '');
+  trigger.disabled = select.disabled;
+  // 原生 select 被业务隐藏时（capture 页的角色下拉），整层一起隐藏。
+  wrap.hidden = select.hidden;
+  panel.innerHTML = options.length
+    ? options.map((option, index) => `<button type="button" class="cr-option" role="option" data-cr-index="${index}" aria-selected="${option.value === select.value}">${escape(option.textContent)}</button>`).join('')
+    : '<p class="cr-empty">暂无可选项</p>';
+}
+function crMount(select) {
+  if (!select || select.dataset.crMounted === 'true') return;
+  select.dataset.crMounted = 'true';
+  const wrap = document.createElement('span');
+  wrap.className = 'cr-select';
+  wrap.dataset.open = 'false';
+  // 原生元素留在原地当数据载体：搬进 wrap 内部，保持 label[for] 与 id 引用有效。
+  select.parentNode.insertBefore(wrap, select);
+  wrap.append(select);
+  select.classList.add('cr-native');
+  select.tabIndex = -1;
+  select.setAttribute('aria-hidden', 'true');
+  // 继承原 select 的行内尺寸约束（character-select 有 max-width:150px）。
+  if (select.style.maxWidth) wrap.style.maxWidth = select.style.maxWidth;
+  if (select.id === 'character-select') wrap.style.minWidth = '110px';
+  const trigger = document.createElement('button');
+  trigger.type = 'button';
+  trigger.className = 'cr-trigger';
+  trigger.setAttribute('aria-haspopup', 'listbox');
+  trigger.setAttribute('aria-expanded', 'false');
+  const label = document.querySelector(`label[for="${select.id}"]`);
+  const named = select.getAttribute('aria-label') || label?.textContent?.trim() || '';
+  if (named) trigger.setAttribute('aria-label', named);
+  trigger.innerHTML = '<span class="cr-trigger-text"></span><span class="cr-caret" aria-hidden="true"></span>';
+  const panel = document.createElement('div');
+  panel.className = 'cr-panel';
+  panel.setAttribute('role', 'listbox');
+  panel.hidden = true;
+  wrap.append(trigger, panel);
+  trigger.addEventListener('click', () => {
+    const opening = wrap.dataset.open !== 'true';
+    crCloseAll(opening ? wrap : null);
+    wrap.dataset.open = String(opening);
+    panel.hidden = !opening;
+    trigger.setAttribute('aria-expanded', String(opening));
+    crOpen.current = opening ? wrap : null;
+    if (opening) panel.querySelector('.cr-option[aria-selected="true"]')?.scrollIntoView({ block: 'nearest' });
+  });
+  panel.addEventListener('click', event => {
+    const option = event.target.closest('[data-cr-index]');
+    if (!option) return;
+    const target = [...select.options][Number(option.dataset.crIndex)];
+    if (!target) return;
+    crCloseAll(null);
+    if (select.value === target.value) return;
+    select.value = target.value;
+    // 派发冒泡 change：既触发 .onchange 属性处理器，也触发 document 上的 change 委托。
+    select.dispatchEvent(new Event('change', { bubbles: true }));
+    crSync(wrap);
+  });
+  // 业务重写 innerHTML（renderCharacters / renderReport）走 DOM 变更，observer 能感知。
+  new MutationObserver(() => crSync(wrap)).observe(select, {
+    childList: true, attributes: true, attributeFilter: ['disabled', 'hidden'],
+  });
+  // ★ value / hidden / disabled 都是 **IDL 属性**：`select.value = x` 只改内部状态，
+  //   **不动 attribute**，MutationObserver 抓不到（hidden / disabled 是布尔反射属性，
+  //   经 IDL setter 赋值时同样不触发 attribute 变更回调）。
+  //   业务里有 10+ 处 .value 赋值、capture 页的 .hidden、以及 .disabled 传导，
+  //   不拦截就会出现「数据变了面板没变 / 该隐藏的没隐藏 / 该禁用的还能点」。
+  //   这里在该实例上覆盖三个访问器，转发到原型实现后再同步面板 —— 业务代码零改动。
+  //   真实浏览器验收（27 项）就是靠这条把 3 个漏同步抓出来的。
+  for (const key of ['value', 'hidden', 'disabled']) {
+    const owner = key === 'hidden' ? HTMLElement.prototype : HTMLSelectElement.prototype;
+    const desc = Object.getOwnPropertyDescriptor(owner, key);
+    Object.defineProperty(select, key, {
+      configurable: true,
+      get() { return desc.get.call(this); },
+      set(next) { desc.set.call(this, next); crSync(wrap); },
+    });
+  }
+  select.addEventListener('change', () => crSync(wrap));
+  crSync(wrap);
+}
+for (const id of CR_SELECTS) crMount($(id));
+document.addEventListener('click', event => {
+  if (!event.target.closest('.cr-select')) crCloseAll(null);
+});
+document.addEventListener('keydown', event => {
+  if (event.key === 'Escape' && crOpen.current) crCloseAll(null);
+});
+
+/* ---------- 方角主题能力探测 ----------
+   宿主不告诉我们「装了哪个主题」（装主题时 dashboardStyle 仍是 modern），
+   所以只能判界面长什么样：圆角令牌归零 + 字体族含宽体拉丁，两条都中才认。
+   官方三风格圆角分别为 8px / 0px / 4px，千禧风虽为 0 但字体是像素体，不会误判。
+   命中后只给 html 挂一个开关属性，形状变化全在 CSS 里，没命中就一个像素不动。 */
+var EF_WIDE_LATIN = /saira|bahnschrift/i;
+function efTokenValue(name) {
+  return getComputedStyle(document.documentElement).getPropertyValue(name).trim();
+}
+function efRadiusIsZero() {
+  var raw = efTokenValue('--maibot-radius');
+  if (!raw) return false;
+  var nums = raw.match(/-?[\d.]+/g);
+  if (!nums || !nums.length) return false;
+  return nums.every(function (n) { return parseFloat(n) === 0; });
+}
+function efDetectSquareTheme() {
+  var on = efRadiusIsZero() && EF_WIDE_LATIN.test(efTokenValue('--maibot-font-body'));
+  var html = document.documentElement;
+  if (on) html.setAttribute('data-ef-page', 'on');
+  else html.removeAttribute('data-ef-page');
+}
+window.addEventListener('maibot:context', efDetectSquareTheme);
+if (window.maibot && window.maibot.context && window.maibot.context.styles) efDetectSquareTheme();
+if (document.fonts && document.fonts.ready) {
+  document.fonts.ready.then(efDetectSquareTheme).catch(function () {});
+}
+
 // 宿主 SDK 握手是全部数据的唯一入口：握手不到，页面只会停在静态空壳上。
 // 这里必须带超时且失败可见 —— 否则表现是「图库一直转圈、下拉框空白、徽章停在
 // 加载中」，而控制台之外没有任何线索（0.6.1 就是这个状态）。
