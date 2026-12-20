@@ -1044,7 +1044,7 @@ class Store:
         index = SourceIndex(sources)
         pending = sum(not index.seen(r) for r in candidates)
         smallest = min(counts.values())
-        # 档位来自受控实验（docs/experiments-sample-size.md）：20–49 组正例时
+        # 档位来自受控实验：20–49 组正例时
         # 0.60 阈值下的精确率只有 0.52–0.64，即约三分之一到一半的提示是错的。
         level = (
             "insufficient" if smallest < 20
