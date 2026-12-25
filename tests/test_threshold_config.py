@@ -41,9 +41,16 @@ def _real_sdk(script: str) -> dict:
     """Run `script` in a fresh interpreter that has the real SDK (no conftest stub).
 
     The script must end with `print(json.dumps(result))`; returns the parsed dict.
+    With no SDK installed (the CI runner only installs pytest/pillow/numpy/psutil)
+    the subprocess reports a skip instead of raising ModuleNotFoundError.
     """
     header = (
         "import importlib.util, json, sys, logging\n"
+        "try:\n"
+        "    import maibot_sdk\n"
+        "except Exception as exc:\n"
+        "    print(json.dumps({'__skip__': 'maibot_sdk 未安装（%s）' % exc}))\n"
+        "    sys.exit(0)\n"
         f"ROOT = {str(ROOT)!r}\n"
         "spec = importlib.util.spec_from_file_location('chk_threshold', ROOT + '/plugin.py', "
         "submodule_search_locations=[ROOT])\n"
@@ -60,7 +67,10 @@ def _real_sdk(script: str) -> dict:
         timeout=120,
     )
     assert completed.returncode == 0, completed.stderr
-    return json.loads(completed.stdout.strip().splitlines()[-1])
+    payload = json.loads(completed.stdout.strip().splitlines()[-1])
+    if "__skip__" in payload:
+        pytest.skip(payload["__skip__"])
+    return payload
 
 
 def test_default_threshold_field_declares_range_and_widget():
