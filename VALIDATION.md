@@ -491,3 +491,23 @@ python scripts/check_submission.py . --plugin-id org.civetc.char-recog
 - **未验证项**：未在 MaiBot 真机上加载并登录 dashboard 复核滑块渲染与配置保存；宿主侧
   `config_version 0.3.0 → 0.4.0` 的自动补齐在真机升级时的实际落盘未取日志确认
   （本地已用 SDK 的 merge/rebuild 实测覆盖）。
+
+### 2026-12-25 追加 · 兼容上限抬到 Host 1.5.99 / SDK 2.24.99
+
+官方最新版本（`api.github.com/repos/Mai-with-u/MaiBot/releases/latest` → `v1.5.0`，
+2026-12-20；PyPI `maibot-plugin-sdk` → `2.24.0`）实测后，把 manifest 的兼容区间抬到
+`host_application.max_version = 1.5.99`、`sdk.max_version = 2.24.99`（`min_version`
+保持 `1.3.6` / `2.11.0` 不动）。
+
+- 用本地 **MaiBot 1.5.0 源码**（`tools/MaiBot-host-1.5.0`）真实
+  `src.plugin_runtime.runner.plugin_loader.PluginLoader(host_version="1.5.0")` 严格模式加载
+  `char-recog 0.11.0`：`loaded=[('org.civetc.char-recog','0.11.0')]`、`failed={}`、
+  `manifest_validator.errors=[]`、`manifest_validator.warnings=[]`、**51 个组件**。
+- 用 1.5.0 真实 `webui_schema.load_webui_extension` 读 `webui.json`：**6 页**
+  （`images / capture / training / models / test / environment`）、无 Pydantic 警告。
+- 运行环境：devkit `.venv` 的 `maibot-plugin-sdk 2.24.0` + `pydantic 2.13.5`。
+- 提交前自查 `check_submission.py --plugin-id org.civetc.char-recog`：PASS 25 / FAIL 0 /
+  WARN 4（4 条 WARN 都是既有项：worker 侧 `psutil/torch/torchvision` 未列入
+  `dependencies`、`recog/dependency_download.py` 等含绝对路径假设、跨目录读兄弟插件、
+  直读宿主库；非本版引入）。
+- 门禁：见下一条本轮 `gate.sh` 结果（改 manifest 后重跑）。

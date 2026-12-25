@@ -37,7 +37,12 @@
 - 仍写死的常量和评测口径：`EVALUATION_THRESHOLD=0.5`、`JUDGMENT_BAND=0.20`、
   `AMBIGUITY_MARGIN=0.02`、`CAPTURE_BAND=(0.4,0.9)`、`SUGGEST_MIN=0.5`、
   `TARGET_PRECISION=0.90`、`MIN_THRESHOLD/MAX_THRESHOLD=0.05/0.95`；阈值建议值算法未改。
-- `_manifest.json` 的 `host_application` / `sdk` 版本区间未动（见决策记录 D6）。
+- 兼容声明随实测更新（2026-12-25 追加，原先决策记录 D6 的「本轮不碰」已解除）：
+  `host_application.max_version` `1.4.99` → **`1.5.99`**、`sdk.max_version` `2.21.99` →
+  **`2.24.99`**（`min_version` 未动：host 1.3.6 / sdk 2.11.0）。依据：在官方 MaiBot
+  **1.5.0** 源码的真实 `PluginLoader(host_version="1.5.0")` 严格模式 + **SDK 2.24.0** 下
+  加载 `org.civetc.char-recog 0.11.0` 成功，`failed={}`、`errors=[]`、`warnings=[]`、
+  51 个组件、6 个 WebUI 页。
 - 指标名、数值字段、`technical` JSON 字段名一字未改。
 
 ### 决策记录
@@ -62,6 +67,9 @@
   `smoke_test` PASS；`pytest` **492 passed / 15 skipped**（全量 503 collected = 492 passed
   + 11 条用例级 skip；摘要 15 skipped 另含 4 个 torch 模块整模块 skip）；汇总
   **PASS 3 / SKIP 0 / FAIL 0**。
+- 兼容区间实测：官方最新 MaiBot v1.5.0（2026-12-20）/ SDK 2.24.0；本地 1.5.0 源码 +
+  devkit SDK 2.24.0 严格模式加载通过（51 组件 / 6 页 / 无告警）。发布前提交自查
+  `check_submission.py` PASS 25 / FAIL 0 / WARN 4（均为既有项，非本版引入）。
 
 ## 0.10.0 · 2026-12-25（WebUI 图片标注 / 识别测试页允许上传动图）
 
