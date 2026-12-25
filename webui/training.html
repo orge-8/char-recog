@@ -546,7 +546,11 @@ function jobMatches(row) {
 }
 function reportTable(metrics) {
   const test = metrics.find(row => row.split === '测试');
-  return `${test ? `<div class="metrics">${[['精确率',test.precision],['召回率',test.recall],['F1',test.f1],['准确率',test.accuracy]].map(([label,value]) => `<div class="metric maibot-inset"><small>${label}</small><strong style="${label === '精确率' ? 'font-size:15px' : ''}">${escape(value)}</strong></div>`).join('')}</div>` : ''}${metrics.length ? `<div class="table-wrap"><table class="maibot-table"><thead><tr><th>数据集</th><th>图片数</th><th>精确率</th><th>召回率</th><th>F1</th><th>准确率</th></tr></thead><tbody>${metrics.map(row => `<tr>${[row.split,row.count,row.precision,row.recall,row.f1,row.accuracy].map(value => `<td>${escape(value)}</td>`).join('')}</tr>`).join('')}</tbody></table></div><div class="matrix">${metrics.map(row => `${escape(row.split)} · ${escape(row.matrix)}`).join('<br>')}</div>` : ''}`;
+  // 0.11.0 / D13: plain-language note under the table header. Column names and
+  // the numeric fields stay untouched; only the explanatory note is added.
+  const notes = [['精确率','判为该角色的结果里，有多少是真的'],['召回率','真的是该角色的图里，有多少被抓出来'],['F1','精确率和召回率的综合分，越高越好'],['准确率','所有图里判对的比例']]
+    .map(([name, text]) => `${name}：${text}`).join(' · ');
+  return `${test ? `<div class="metrics">${[['精确率',test.precision],['召回率',test.recall],['F1',test.f1],['准确率',test.accuracy]].map(([label,value]) => `<div class="metric maibot-inset"><small>${label}</small><strong style="${label === '精确率' ? 'font-size:15px' : ''}">${escape(value)}</strong></div>`).join('')}</div>` : ''}${metrics.length ? `<p class="hint">怎么读这些指标：${notes}</p><div class="table-wrap"><table class="maibot-table"><thead><tr><th>数据集</th><th>图片数</th><th>精确率</th><th>召回率</th><th>F1</th><th>准确率</th></tr></thead><tbody>${metrics.map(row => `<tr>${[row.split,row.count,row.precision,row.recall,row.f1,row.accuracy].map(value => `<td>${escape(value)}</td>`).join('')}</tr>`).join('')}</tbody></table></div><div class="matrix">${metrics.map(row => `${escape(row.split)} · ${escape(row.matrix)}`).join('<br>')}</div>` : ''}`;
 }
 function reportDelta(primary, secondary) {
   const a = primary?.metrics?.find(row => row.split === '测试'), b = secondary?.metrics?.find(row => row.split === '测试');

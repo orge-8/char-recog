@@ -237,3 +237,14 @@ def test_select_top_ignores_failed_models():
     ]
     assert scores.select_top(results, {})["top1"]["character"] == "B"
     assert scores.select_top([], {})["top1"] is None
+
+
+def test_select_top_honours_the_configured_global_default():
+    """0.11.0: characters without an override follow the configured default gate."""
+    results = [{"status": "ok", "character": "A", "score": 0.55}]
+    assert scores.select_top(results, {})["top1"] is None
+    policy = scores.select_top(results, {}, default=0.5)
+    assert policy["top1"]["character"] == "A"
+    assert policy["top1"]["threshold"] == 0.5
+    # an override still wins over the global default
+    assert scores.select_top(results, {"A": 0.7}, default=0.5)["top1"] is None

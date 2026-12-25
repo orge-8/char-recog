@@ -273,6 +273,45 @@ def test_report_metrics_follow_the_current_gate():
     assert threshold["suggested"]["value"] >= 0.5
     assert len(threshold["sweep"]) == 19
     assert "当前判定阈值 0.60" in result["summary"]
+    # 0.11.0 / D13: the plain-language summary talks about the exam paper
+    # instead of the old jargon.
+    assert "评测口径" not in result["summary"]
+    assert "留出评测" not in result["summary"]
+    assert "拿一批没参与训练的图当考卷" in result["summary"]
+
+
+def test_report_default_gate_comes_from_the_store():
+    """0.11.0: the report's `default` is the configured global gate (D2/D3)."""
+    from recog.scores import EVALUATION_THRESHOLD
+
+    metric = {
+        "precision": 1.0, "precision_numerator": 1, "precision_denominator": 1,
+        "recall": 1.0, "other_recall": 1.0, "f1": 1.0, "accuracy": 1.0,
+        "balanced_accuracy": 1.0, "confusion_matrix": [[1, 0], [0, 1]], "count": 2,
+    }
+    report = {
+        "selection": {"epoch": 1, "validation": metric, "threshold": EVALUATION_THRESHOLD},
+        "test": metric,
+        "historical_test": False,
+        "comparable_to_previous": True,
+        "total_seconds": 1.0,
+        "training_seconds_including_validation": 1.0,
+        "audit": {"passed": True},
+        "character": CHAR,
+    }
+    plugin = module.create_plugin()
+    plugin.service = SimpleNamespace(
+        store=SimpleNamespace(
+            style_coverage=lambda character: [],
+            job_or_model=lambda job_id: {"character": CHAR, "created": 0},
+            report=lambda job_id: report,
+            threshold=lambda character: 0.55,
+            default_threshold=lambda: 0.55,
+        )
+    )
+    result = asyncio.run(plugin.report("job"))
+    assert result["threshold"]["current"] == 0.55
+    assert result["threshold"]["default"] == 0.55
 
 
 def test_report_without_validation_predictions_still_renders():

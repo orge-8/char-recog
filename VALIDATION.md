@@ -447,3 +447,42 @@ python scripts/check_submission.py . --plugin-id org.civetc.char-recog
 
 **未验证项**：未在 MaiBot 1.5.0 真机上加载并登录 dashboard 截图复核；宿主侧放行动图原件
 （前端 MIME 白名单 / 服务端 `validate_image` / `upload-image.ts` 动画压缩）不在本版范围。
+
+## 2026-12-25 · 全局默认判定阈值进配置 / 报告通俗化 / 聊天捕获图只进训练集（0.11.0）
+
+本版三块改动：①`default_threshold` 从写死常量升为插件配置（默认 0.60，0.05–0.95，
+配置版本 0.3.0 → 0.4.0）；②训练报告顶部摘要与指标表头旁注改成人话；③聊天捕获确认后的
+图只进训练集，自动评估集与 `freeze()` 的验证/测试名额都只按非捕获图算。识别算法、
+选轮与评测口径（`EVALUATION_THRESHOLD=0.5` 等写死常量）一条未动。
+
+- **新增测试**（共 +35 条收集条目）：
+  - `tests/test_capture_splits.py` 5 条：`eval_plan` / `_ensure_eval` / `rebuild_eval`
+    排除含捕获图的组；`freeze()` 把未分配划分的捕获组强制写 `train`；已有 `split` 的
+    旧捕获组不追溯迁移；捕获组单独凑不满 val/test 时报错文案明确。
+  - `tests/test_threshold_config.py` 7 个函数 / 11 条参数化：在**独立子进程**里导入
+    真 `maibot_sdk`（避免 `tests/conftest.py` 的 stub 顶替），断言
+    `generate_plugin_config_schema` 的 `default_threshold` 为
+    `{"type":"number","default":0.6,"min":0.05,"max":0.95,"ui_type":"slider","step":0.01}`；
+    `validate_plugin_config` 对 `0.99 / -0.1 / "abc" / None / nan` 全部兜底成 `0.60`
+    并记告警而不拒绝加载；`0.55` 与缺省保留；旧 `config_version 0.3.0` 配置经
+    `merge_plugin_config_data` + `rebuild_plugin_config_data` 后补出
+    `default_threshold: 0.6` 与 `0.4.0`；`sync_threshold` 持久化 0.75 / 非数字回退 0.60；
+    `on_config_update` 只有 `scope="self"` 才写默认阈值。
+  - `test_thresholds.py` +5（全局默认写读回退、非法值拒绝、损坏 setting 回退、覆盖优先、
+    `model_selection` 暴露默认）、`test_scores.py` +1（`select_top(default=0.5)` 生效且
+    单角色覆盖仍优先）、`test_annotation_policy.py` +1（报告默认阈值来自 store）、
+    `test_webui_contract.py` +2（恢复默认文案不含写死 0.60、报告表头旁注）。
+- **门禁（唯一入口 `gate.sh`，全新 `--basetemp`）**：`check_plugin` PASS 76 / WARN 14 /
+  FAIL 0；`smoke_test` PASS；`pytest` **492 passed / 15 skipped**（503 collected =
+  492 passed + 11 条用例级 skip；摘要 15 skipped 另含 4 个 torch 模块整模块 skip）；
+  汇总 **PASS 3 / SKIP 0 / FAIL 0**。
+- **真实 SDK 版本**：devkit `.venv` 为 `maibot-plugin-sdk 2.24.0` + `pydantic 2.13.5`
+  （manifest 声明区间未动：host 1.3.6–1.4.99 / sdk 2.11.0–2.21.99，见决策记录 D6）。
+- **环境备注**：本轮修掉一处 `on_load` 里把同步 `sync_threshold()` 当协程 `await` 的
+  bug（`TypeError: object NoneType can't be used in 'await' expression`，pytest 全绿但
+  `smoke_test` 红）；改为 `await offload(self.sync_threshold)` 后门禁全绿。门禁同样需加
+  `PYTEST_ADDOPTS="--basetemp=<系统 Temp 下新建目录>"` 绕开沙箱清理 Temp 被 SIGTERM
+  拦停（与 0.10.0 同因，与本轮改动无关）。
+- **未验证项**：未在 MaiBot 真机上加载并登录 dashboard 复核滑块渲染与配置保存；宿主侧
+  `config_version 0.3.0 → 0.4.0` 的自动补齐在真机升级时的实际落盘未取日志确认
+  （本地已用 SDK 的 merge/rebuild 实测覆盖）。

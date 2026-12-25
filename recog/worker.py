@@ -209,6 +209,13 @@ def serve(root: Path) -> None:
                     limits = store.thresholds()
                 except Exception:
                     limits = {}
+                # 0.11.0: the global default lives in settings, written by
+                # plugin.sync_threshold() from config. A corrupt or missing
+                # value falls back to the 0.60 constant (D5).
+                try:
+                    default_limit = store.default_threshold()
+                except Exception:
+                    default_limit = DEFAULT_THRESHOLD
                 # Decode once per request, then letterbox once per input size:
                 # N characters used to pay N full PIL decodes of the same image.
                 # Draft at the largest supported input size: models may mix 224/
@@ -231,7 +238,7 @@ def serve(root: Path) -> None:
                         if tensor is None:
                             tensor = tensors[size] = tensor_for_image(image, size)
                         score = score_tensor(model, tensor)
-                        limit = limits.get(character, DEFAULT_THRESHOLD)
+                        limit = limits.get(character, default_limit)
                         results.append(
                             {
                                 "status": "ok",

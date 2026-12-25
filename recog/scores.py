@@ -10,6 +10,8 @@ from math import sqrt
 #   EVALUATION_THRESHOLD  how the trainer selects an epoch and audits a report
 #   DEFAULT_THRESHOLD     the online gate for prompts and tool judgments
 EVALUATION_THRESHOLD = 0.5
+#   0.11.0: callers that know the configured global default pass it in as
+#   `fallback` / `default_limit`; this constant is only the last-resort fallback.
 DEFAULT_THRESHOLD = 0.6
 
 MIN_THRESHOLD = 0.05
@@ -66,6 +68,8 @@ def judgment(score: float, threshold: float = DEFAULT_THRESHOLD) -> str:
 
     The band below the threshold keeps the 0.3.x semantics: 0.6 fires, 0.4 or
     lower is a clear miss, and the grey zone in between is "uncertain".
+    An invalid threshold (0.11.0: the configured global default could be
+    corrupt) falls back to DEFAULT_THRESHOLD.
     """
     if not 0.0 < threshold < 1.0:
         threshold = DEFAULT_THRESHOLD
@@ -152,12 +156,15 @@ def suggest_threshold(
     }
 
 
-def _limit(result: dict, thresholds: dict) -> float:
+def _limit(result: dict, thresholds: dict, default: float = DEFAULT_THRESHOLD) -> float:
     """The gate actually applied to this result, preferring the worker's value."""
     value = result.get("threshold")
     if isinstance(value, (int, float)) and not isinstance(value, bool):
         return float(value)
-    return float(thresholds.get(result.get("character"), DEFAULT_THRESHOLD))
+    try:
+        return float(thresholds.get(result.get("character"), default))
+    except (TypeError, ValueError):
+        return float(default)
 
 
 # Chat capture: only the band where the model hesitates. Outside it the answer is
@@ -187,12 +194,15 @@ def capture_candidate(results: list, band: tuple = CAPTURE_BAND) -> dict | None:
     return max(inside, key=lambda result: result["score"])
 
 
-def select_top(results: list, thresholds: dict, margin: float = AMBIGUITY_MARGIN) -> dict:
+def select_top(results: list, thresholds: dict, margin: float = AMBIGUITY_MARGIN, default: float = DEFAULT_THRESHOLD) -> dict:
     """Pick the single character worth printing, if any.
 
     Candidates are only the characters that clear their own gate. A character
     whose threshold the admin raised out of reach must not permanently shadow a
     different character that does clear its gate.
+
+    0.11.0: ``default`` is the configured global gate, used for a character
+    that has no override and no per-result threshold.
     """
     scored = [
         result
@@ -200,12 +210,12 @@ def select_top(results: list, thresholds: dict, margin: float = AMBIGUITY_MARGIN
         if result.get("status") == "ok" and isinstance(result.get("score"), (int, float))
     ]
     ranked = sorted(scored, key=lambda result: result["score"], reverse=True)
-    hits = [result for result in ranked if result["score"] >= _limit(result, thresholds)]
+    hits = [result for result in ranked if result["score"] >= _limit(result, thresholds, default)]
     if not hits:
         return {"top1": None, "margin": None, "ambiguous": False}
     top = hits[0]
     gap = top["score"] - hits[1]["score"] if len(hits) > 1 else None
-    limit = _limit(top, thresholds)
+    limit = _limit(top, thresholds, default)
     return {
         "top1": {
             "character": top.get("character", ""),

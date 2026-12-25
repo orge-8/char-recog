@@ -67,3 +67,57 @@ def test_threshold_requires_a_character(tmp_path):
         store.threshold("")
     with pytest.raises(ValueError, match="缺少角色名"):
         store.set_threshold("   ", 0.6)
+
+
+# ---- 0.11.0: global default gate (D2-D5) ----
+
+def test_global_default_threshold_roundtrip_and_fallback(tmp_path):
+    store = Store(tmp_path)
+    assert store.default_threshold() == DEFAULT_THRESHOLD
+    assert store.threshold(CHAR) == DEFAULT_THRESHOLD
+    assert store.set_default_threshold(0.75) == 0.75
+    assert store.default_threshold() == 0.75
+    assert store.threshold(CHAR) == 0.75
+    assert store.setting("default_threshold") == "0.750"
+
+
+@pytest.mark.parametrize("value", [0.0, 1.0, -0.5, 1.5, float("nan"), "abc", None, ""])
+def test_global_default_threshold_rejects_invalid(tmp_path, value):
+    store = Store(tmp_path)
+    with pytest.raises(ValueError):
+        store.set_default_threshold(value)
+    assert store.default_threshold() == DEFAULT_THRESHOLD
+
+
+@pytest.mark.parametrize("corrupt", ["oops", "2.0", "-1", "nan"])
+def test_global_default_corrupt_setting_falls_back(tmp_path, corrupt):
+    store = Store(tmp_path)
+    store.set_threshold(CHAR, 0.8)
+    store.set_setting("default_threshold", corrupt)
+    assert store.default_threshold() == DEFAULT_THRESHOLD
+    assert store.threshold(CHAR) == 0.8
+
+
+def test_global_default_only_fills_characters_without_override(tmp_path):
+    store = Store(tmp_path)
+    store.set_threshold(CHAR, 0.9)
+    store.set_default_threshold(0.7)
+    assert store.threshold(CHAR) == 0.9
+    assert store.threshold("言和") == 0.7
+    # an override still wins until it is cleared
+    cleared = store.clear_threshold(CHAR)
+    assert cleared == {"character": CHAR, "threshold": 0.7, "default": 0.7}
+    assert store.threshold(CHAR) == 0.7
+    assert store.set_threshold("言和", 0.6)["default"] == 0.7
+
+
+def test_global_default_visible_in_model_selection(tmp_path):
+    store = Store(tmp_path)
+    store.set_default_threshold(0.72)
+    selection = store.model_selection(CHAR)
+    assert selection["threshold"] == 0.72
+    assert selection["default"] == 0.72
+    store.set_threshold(CHAR, 0.5)
+    selection = store.model_selection(CHAR)
+    assert selection["threshold"] == 0.5
+    assert selection["default"] == 0.72

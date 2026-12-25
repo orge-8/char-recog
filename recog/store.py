@@ -41,6 +41,13 @@ CAPTURE_REPRESENTATIVE = (
     "i.id=(SELECT MIN(c.id) FROM images c WHERE c.group_id=i.group_id AND c.removed=0 "
     "AND c.label IS NULL AND c.source='chat' AND c.reason='')"
 )
+# 0.11.0 / D11：聊天捕获组永远只进训练集。groups 表没有 source 列，按 images 表
+# 判定——组内存在 source='chat' 且可用（未移出、reason=''）的行即为捕获组。
+# 三个评估集入口（eval_plan / _ensure_eval / rebuild_eval）都加上这段排除。
+NOT_CAPTURE_GROUP = (
+    " AND NOT EXISTS (SELECT 1 FROM images c WHERE c.group_id=i.group_id "
+    "AND c.source='chat' AND c.removed=0 AND c.reason='')"
+)
 # WebUI 的「上次选择」。宿主把 custom 页放进 sandbox="allow-scripts" 的 iframe
 # （不透明源），localStorage 会抛 SecurityError，所以只能存在插件库里。
 UI_CHOICES = {
@@ -414,12 +421,34 @@ class Store:
             return None
         return value
 
-    def _threshold(self, db: sqlite3.Connection, character: str) -> float:
-        row = db.execute("SELECT value FROM settings WHERE key=?", (f"threshold:{character}",)).fetchone()
+    def default_threshold(self) -> float:
+        """Global gate from plugin config, cached in settings by plugin.sync_threshold().
+
+        0.11.0. Missing or corrupt rows fall back to the 0.60 constant; the
+        next sync_threshold() rewrites a valid value.
+        """
+        with self.db() as db:
+            row = db.execute("SELECT value FROM settings WHERE key='default_threshold'").fetchone()
         return self._parse_threshold(row[0] if row else None) or DEFAULT_THRESHOLD
 
+    def set_default_threshold(self, value) -> float:
+        """Store the global gate; plugin.sync_threshold() calls this on load."""
+        parsed = self._parse_threshold(value)
+        if parsed is None:
+            raise ValueError(f"阈值必须是 {MIN_THRESHOLD} 到 {MAX_THRESHOLD} 之间的数字")
+        self.set_setting("default_threshold", f"{parsed:.3f}")
+        return parsed
+
+    def _threshold(self, db: sqlite3.Connection, character: str) -> float:
+        row = db.execute("SELECT value FROM settings WHERE key=?", (f"threshold:{character}",)).fetchone()
+        override = self._parse_threshold(row[0] if row else None)
+        if override is not None:
+            return override
+        default = db.execute("SELECT value FROM settings WHERE key='default_threshold'").fetchone()
+        return self._parse_threshold(default[0] if default else None) or DEFAULT_THRESHOLD
+
     def threshold(self, character: str) -> float:
-        """Per-character online gate; falls back to the default on corrupt data."""
+        """Per-character online gate; falls back to the global default, then 0.60."""
         character = self.validate_character(character)
         with self.db() as db:
             return self._threshold(db, character)
@@ -441,14 +470,15 @@ class Store:
         if parsed is None:
             raise ValueError(f"阈值必须是 {MIN_THRESHOLD} 到 {MAX_THRESHOLD} 之间的数字")
         self.set_setting(f"threshold:{character}", f"{parsed:.3f}")
-        return {"character": character, "threshold": parsed, "default": DEFAULT_THRESHOLD}
+        return {"character": character, "threshold": parsed, "default": self.default_threshold()}
 
     def clear_threshold(self, character: str) -> dict:
         """Delete the override instead of writing 0.6: "default" stays a moving target."""
         character = self.validate_character(character)
         with self.db() as db:
             db.execute("DELETE FROM settings WHERE key=?", (f"threshold:{character}",))
-        return {"character": character, "threshold": DEFAULT_THRESHOLD, "default": DEFAULT_THRESHOLD}
+        default = self.default_threshold()
+        return {"character": character, "threshold": default, "default": default}
 
     def _reconcile(self, db: sqlite3.Connection, group: str) -> None:
         rows = db.execute(
@@ -1104,7 +1134,8 @@ class Store:
                 dict(r)
                 for r in db.execute(
                     "SELECT i.*,g.split FROM images i JOIN groups g ON g.id=i.group_id "
-                    "WHERE i.character=? AND i.removed=0 AND i.reason='' AND i.label IN ('self','other') ORDER BY i.id",
+                    "WHERE i.character=? AND i.removed=0 AND i.reason='' AND i.label IN ('self','other')"
+                    + NOT_CAPTURE_GROUP + " ORDER BY i.id",
                     (character,),
                 )
             ]
@@ -1140,7 +1171,7 @@ class Store:
             for r in db.execute(
                 "SELECT i.*,g.split FROM images i JOIN groups g ON g.id=i.group_id "
                 "WHERE i.character=? AND i.removed=0 AND i.reason='' AND i.label IN ('self','other') "
-                "AND g.split IS NULL ORDER BY i.id",
+                "AND g.split IS NULL" + NOT_CAPTURE_GROUP + " ORDER BY i.id",
                 (character,),
             )
         ]
@@ -1235,7 +1266,8 @@ class Store:
                 dict(r)
                 for r in db.execute(
                     "SELECT i.*,g.split FROM images i JOIN groups g ON g.id=i.group_id "
-                    "WHERE i.character=? AND i.removed=0 AND i.reason='' AND i.label IN ('self','other') ORDER BY i.id",
+                    "WHERE i.character=? AND i.removed=0 AND i.reason='' AND i.label IN ('self','other')"
+                    + NOT_CAPTURE_GROUP + " ORDER BY i.id",
                     (character,),
                 )
             ]
@@ -1308,6 +1340,18 @@ class Store:
             value["split"] = split
             representatives[r["group_id"]] = value
         rows = list(representatives.values())
+        # 0.11.0 / D11: chat captures only ever train. groups has no source
+        # column, so a capture group is one holding a usable source='chat' row.
+        # Already assigned groups are left untouched (D12); only unassigned
+        # capture groups below are forced into train.
+        captured = {
+            r[0]
+            for r in db.execute(
+                "SELECT DISTINCT group_id FROM images WHERE character=? AND removed=0 "
+                "AND reason='' AND source='chat'",
+                (character,),
+            )
+        }
         rng = random.Random(42)
         for label in ("self", "other"):
             cohort = [r for r in rows if r["label"] == label]
@@ -1316,18 +1360,33 @@ class Store:
             if len(trainable) < 20:
                 name = ("是" if label == "self" else "不是") + character
                 raise ValueError(f"「{character}」的“{name}”至少需要20个可训练独立图片组，当前{len(trainable)}；请上传或补标该类图片")
-            new = sorted((r for r in trainable if not r["split"]), key=lambda r: r["group_id"])
+            captured_rows = [r for r in trainable if r["group_id"] in captured]
+            for r in captured_rows:
+                if not r["split"]:
+                    r["split"] = "train"
+                    db.execute("UPDATE groups SET split='train' WHERE id=?", (r["group_id"],))
+            # Val/test quotas are computed from non-capture groups only: capture
+            # groups fill the train side, and counting them would let them eat
+            # the val/test slots until each split can no longer reach 2.
+            non_capture = [r for r in trainable if r["group_id"] not in captured]
+            new = sorted((r for r in non_capture if not r["split"]), key=lambda r: r["group_id"])
             rng.shuffle(new)
             # Fill cumulative targets while preserving every existing assignment.
-            targets = {"test": max(2, round(len(trainable) * 0.15)), "val": max(2, round(len(trainable) * 0.15))}
-            targets["train"] = len(trainable) - targets["test"] - targets["val"]
-            counts = {s: sum(r["split"] == s for r in trainable) for s in targets}
+            targets = {"test": max(2, round(len(non_capture) * 0.15)), "val": max(2, round(len(non_capture) * 0.15))}
+            targets["train"] = len(non_capture) - targets["test"] - targets["val"]
+            counts = {s: sum(r["split"] == s for r in non_capture) for s in targets}
             for r in new:
                 split = max(targets, key=lambda s: targets[s] - counts[s])
                 r["split"] = split
                 counts[split] += 1
                 db.execute("UPDATE groups SET split=? WHERE id=?", (split, r["group_id"]))
             if any(counts[s] < 2 for s in targets):
+                name = ("是" if label == "self" else "不是") + character
+                if captured_rows:
+                    raise ValueError(
+                        f"「{character}」的“{name}”每个划分至少需要2张："
+                        "聊天捕获的图只进训练集，验证集和测试集只能从其他来源的图里分"
+                    )
                 raise ValueError(f"{label} 每个划分至少需要2张")
         parent = self.active(character) if mode == "incremental" else ""
         parent_record = db.execute("SELECT sha FROM models WHERE id=?", (parent,)).fetchone() if parent else None
@@ -1471,19 +1530,21 @@ class Store:
 
     def model_selection(self, character: str) -> dict:
         """Active/previous/threshold in one connection for the model page."""
-        keys = (f"active:{character}", f"previous:{character}", f"threshold:{character}")
+        keys = (f"active:{character}", f"previous:{character}", f"threshold:{character}", "default_threshold")
         with self.db() as db:
             values = {
                 row[0]: row[1]
                 for row in db.execute(
-                    "SELECT key,value FROM settings WHERE key IN (?,?,?)", keys
+                    "SELECT key,value FROM settings WHERE key IN (?,?,?,?)", keys
                 )
             }
-        threshold = self._parse_threshold(values.get(keys[2])) or DEFAULT_THRESHOLD
+        default = self._parse_threshold(values.get(keys[3])) or DEFAULT_THRESHOLD
+        threshold = self._parse_threshold(values.get(keys[2])) or default
         return {
             "active": values.get(keys[0], ""),
             "previous": values.get(keys[1], ""),
             "threshold": threshold,
+            "default": default,
         }
 
     def model_size(self, version: str) -> int:

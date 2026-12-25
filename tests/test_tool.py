@@ -86,7 +86,9 @@ def test_required_config_update_and_scope():
     assert not calls and not settings
     asyncio.run(plugin.on_config_update("self", {}, "2"))
     assert calls == [("new-python.exe",)]
-    assert settings == [("characters", '["新角色"]')]
+    # 0.11.0: the global default gate is synced from config on self updates.
+    assert ("default_threshold", "0.600") in settings
+    assert ("characters", '["新角色"]') in settings
 
 
 
@@ -99,13 +101,16 @@ def test_default_config_has_required_version():
     plugin = module.create_plugin()
     PluginLoader._validate_sdk_plugin_contract("org.civetc.char-recog", plugin)
     defaults = plugin.get_default_config()
-    assert extract_plugin_config_version(defaults) == "0.3.0"
+    assert extract_plugin_config_version(defaults) == "0.4.0"
+    assert defaults["default_threshold"] == 0.60
     runner = object.__new__(PluginRunner)
     result = runner._normalize_plugin_config(plugin, {}, default_config=defaults, suppress_errors=False)
-    assert result.normalized_config["plugin"]["config_version"] == "0.3.0"
+    assert result.normalized_config["plugin"]["config_version"] == "0.4.0"
     assert result.normalized_config["plugin"]["enabled"] is True
+    assert result.normalized_config["default_threshold"] == 0.60
     plugin.set_plugin_config(result.normalized_config)
     assert plugin.config.characters == module.DEFAULT_CHARACTERS
+    assert plugin.config.default_threshold == 0.60
 
 
 def test_multimedia_index_and_readonly():

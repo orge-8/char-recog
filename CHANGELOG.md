@@ -1,5 +1,61 @@
 # 更新日志
 
+## 0.11.0 · 2026-12-25（全局默认判定阈值进配置 · 报告文案通俗化 · 聊天捕获图只进训练集）
+
+原先把写死的 `DEFAULT_THRESHOLD = 0.6` 升级成插件配置项 `default_threshold`，没单独设过
+`threshold:<角色>` 的角色继承它；训练报告摘要改成人话；聊天捕获确认后的图只进训练集、
+永不进验证/测试/评估集。识别算法、选轮与评测口径一条未动。
+
+### 行为
+
+- **全局默认阈值配置化**：插件配置 `config.toml` 新增 `default_threshold`（默认 0.60，
+  范围 0.05–0.95，WebUI 配置页显示为滑块，步长 0.01）。配置版本 `plugin.config_version`
+  从 `0.3.0` 抬到 **`0.4.0`**，升级旧配置由宿主自动补齐该字段。**覆盖优先**：有
+  `threshold:<角色>` 覆盖值的角色继续用覆盖值；没覆盖的跟随全局默认；「恢复默认」删除
+  覆盖键后落到当前全局默认（不是写死 0.60）。
+- **非法值兜底**：配置里填了范围外 / 非数字（越界、null、NaN 等）会**回退到 0.60 并记一条
+  告警日志**，不拒绝加载（SDK 的 `ge/le` 仍保留给 WebUI 拿到 min/max；字段前用
+  `field_validator(mode="before")` 拦下非法值，插件侧 `sync_threshold()` 再做一层纯 Python
+  兜底，保证测试桩环境同样生效）。
+- **实时生效**：`on_load` / `on_config_update(scope="self")` 同步写入 `settings.default_threshold`；
+  Hook 的阈值缓存 key、推理 worker 每次请求、报告重算、识别测试与工具判定都读它。
+  回滚模型不重置阈值。
+- **报告文案通俗化（范围 B）**：报告顶部摘要改成说明「评测方式（换一批没参与训练的图当考卷）」
+  「能否与旧报告对比」「当前阈值与训练时评测阈值的含义」「核验是否通过」；指标表头下方加
+  「怎么读这些指标」旁注（精确率/召回率/F1/准确率各自在看什么）。指标名、数值字段与
+  `technical` JSON 的字段名与含义不变。
+- **WebUI「恢复默认」文案去掉写死数字**：`webui.json` 里 `reset_threshold` 的确认文案由
+  「恢复该角色的默认判定阈值（0.60）？」改为「恢复该角色的默认判定阈值？」；阈值面板
+  按钮仍由后端返回的 `default` 动态渲染实际默认值。
+- **聊天捕获图只进训练集**（`chat_capture` 确认后的图）：自动评估集挑选（`eval_plan` /
+  `_ensure_eval` / `rebuild_eval`）排除含捕获图的组；`freeze()` 对尚未分配划分的捕获组
+  强制写入 `train`，验证/测试名额按**非捕获组**数量计算。**已有划分的旧捕获组不追溯迁移**
+  （保持原样）；捕获组的语义说明见 README「聊天捕获图的划分」。
+
+### 不改的东西
+
+- 仍写死的常量和评测口径：`EVALUATION_THRESHOLD=0.5`、`JUDGMENT_BAND=0.20`、
+  `AMBIGUITY_MARGIN=0.02`、`CAPTURE_BAND=(0.4,0.9)`、`SUGGEST_MIN=0.5`、
+  `TARGET_PRECISION=0.90`、`MIN_THRESHOLD/MAX_THRESHOLD=0.05/0.95`；阈值建议值算法未改。
+- `_manifest.json` 的 `host_application` / `sdk` 版本区间未动（见决策记录 D6）。
+- 指标名、数值字段、`technical` JSON 字段名一字未改。
+
+### 决策记录
+
+`docs/decisions-threshold-config.md`（D1–D13 + 实施备注）。
+
+### 验证
+
+- 新增 `tests/test_capture_splits.py` 5 条（评估集/`eval_plan`/`rebuild_eval` 排除捕获组、
+  `freeze` 强制捕获组进 train、已有划分不迁移、捕获图不能凑满各划分）与
+  `tests/test_threshold_config.py` 11 条（真实 SDK 下 schema 的 min/max/slider、非法值兜底、
+  旧配置升级补齐、`sync_threshold` / `on_config_update` 同步）；`test_thresholds.py`、
+  `test_scores.py`、`test_annotation_policy.py`、`test_tool.py`、`test_webui_contract.py` 补用例。
+- 门禁（唯一入口 `gate.sh`，全新 `--basetemp`）：`check_plugin` PASS 76 / WARN 14 / FAIL 0；
+  `smoke_test` PASS；`pytest` **492 passed / 15 skipped**（全量 503 collected = 492 passed
+  + 11 条用例级 skip；摘要 15 skipped 另含 4 个 torch 模块整模块 skip）；汇总
+  **PASS 3 / SKIP 0 / FAIL 0**。明细与真实 SDK 子进程验证见 `VALIDATION.md`。
+
 ## 0.10.0 · 2026-12-25（WebUI 图片标注 / 识别测试页允许上传动图）
 
 宿主的图片上传通道只收静态 JPEG/PNG/WebP（`upload_store.validate_image()` 与

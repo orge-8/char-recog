@@ -17,6 +17,16 @@ import time
 from maibot_sdk import API, Tool, HookHandler, MaiBotPlugin, PluginConfigBase, Field
 from maibot_sdk.types import ToolParameterInfo, ToolParamType
 
+try:
+    from pydantic import field_validator
+except ImportError:  # pragma: no cover - stub SDK without pydantic (tests/conftest.py)
+
+    def field_validator(*args, **kwargs):
+        def decorate(function):
+            return function
+
+        return decorate
+
 from .recog.service import Service, offload
 from .recog.scores import (
     CAPTURE_BAND,
@@ -41,7 +51,22 @@ _LOG = logging.getLogger("char-recog")
 
 class PluginSectionConfig(PluginConfigBase):
     enabled: bool = Field(default=True, description="是否启用角色识别插件")
-    config_version: str = Field(default="0.3.0", description="配置版本")
+    config_version: str = Field(default="0.4.0", description="配置版本")
+
+
+def _coerce_threshold(value) -> tuple[float, bool]:
+    """Return (threshold, valid). Shared by the field guard and sync_threshold.
+
+    0.11.0 / D5: an invalid configured default falls back to 0.60 with a
+    warning instead of rejecting the plugin load.
+    """
+    try:
+        number = float(value)
+    except (TypeError, ValueError):
+        return DEFAULT_THRESHOLD, False
+    if number != number or not 0.05 <= number <= 0.95:
+        return DEFAULT_THRESHOLD, False
+    return round(number, 3), True
 
 
 class Config(PluginConfigBase):
@@ -58,6 +83,27 @@ class Config(PluginConfigBase):
         description="把聊天里模型拿不准的图（得分 0.4–0.9）收进训练库，等人工确认；这些图默认不算真值。"
         "开启前请确认群成员知情：这会把别人发的图片保存到本地",
     )
+    default_threshold: float = Field(
+        default=0.60,
+        ge=0.05,
+        le=0.95,
+        description=(
+            "全局默认判定阈值（0.05–0.95，默认 0.60）：给没有单独设置阈值的角色使用；"
+            "单角色阈值仍可在 WebUI 报告页覆盖。超出范围的配置会回退到 0.60 并告警，不会拒绝加载"
+        ),
+        json_schema_extra={"x-widget": "slider", "step": 0.01},
+    )
+
+    @field_validator("default_threshold", mode="before")
+    @classmethod
+    def _guard_threshold(cls, value):
+        # Keep ge/le for the WebUI schema, but turn out-of-range values into
+        # 0.60 instead of raising: host treats ValidationError as config_error
+        # and disables the plugin (D5).
+        number, valid = _coerce_threshold(value)
+        if not valid:
+            _LOG.warning("default_threshold=%r 不在 0.05–0.95 范围或不是数字，已回退为 %.2f", value, number)
+        return number
 
 
 class CharacterRecognition(MaiBotPlugin):
@@ -83,10 +129,29 @@ class CharacterRecognition(MaiBotPlugin):
         # untouched. Cache cleanup then removes only regenerable artifacts.
         await offload(self.service.store.ensure_blob_links)
         await offload(self.service.store.cleanup_caches)
+        await offload(self.sync_threshold)
         await self.sync_characters()
         # Let the monitor warm the worker in the background so the first image
         # does not have to pay the torch import inside a 6 second chat budget.
         self.service.enable_auto()
+
+    def sync_threshold(self) -> None:
+        """Persist the configured global gate into settings (0.11.0 / D3-D5).
+
+        Runs in a thread (offload). Pure-Python fallback: the SDK field guard
+        already coerces invalid values on real hosts, but test stubs skip
+        pydantic validation, so this is the single place both paths meet.
+        """
+        raw = getattr(self.config, "default_threshold", DEFAULT_THRESHOLD)
+        number, valid = _coerce_threshold(raw)
+        if not valid:
+            _LOG.warning("default_threshold=%r 不在 0.05–0.95 范围或不是数字，已回退为 %.2f", raw, number)
+        store = self.service.store
+        setter = getattr(store, "set_default_threshold", None)
+        if setter is not None:
+            setter(number)
+        else:  # lightweight host/test shim with only the settings accessors
+            store.set_setting("default_threshold", f"{number:.3f}")
 
     async def sync_characters(self) -> None:
         """Persist the configured character list for the WebUI selectors."""
@@ -103,10 +168,26 @@ class CharacterRecognition(MaiBotPlugin):
         # the older per-character accessors.
         return {c: store.active(c) for c in store.active_characters()}
 
+    def _default_gate(self):
+        """Global default gate from the store if available, else 0.60.
+
+        Lightweight test shims may only implement the pre-0.11 store surface
+        or omit `store` entirely (the recognize-tool fixtures).
+        """
+        store = getattr(self.service, "store", None)
+        method = getattr(store, "default_threshold", None)
+        if method is None:
+            return DEFAULT_THRESHOLD
+        try:
+            return float(method())
+        except (TypeError, ValueError):
+            return DEFAULT_THRESHOLD
+
     def active_thresholds(self) -> dict:
         """character -> online gate, for every character with an active model."""
         limits = self.service.store.thresholds()
-        return {c: limits.get(c, DEFAULT_THRESHOLD) for c in self.service.store.active_characters()}
+        default = self._default_gate()
+        return {c: limits.get(c, default) for c in self.service.store.active_characters()}
 
     @HookHandler("chat.receive.before_process", timeout_ms=8000)
     async def annotate_received_images(self, message: dict, **kwargs: Any) -> dict:
@@ -117,6 +198,7 @@ class CharacterRecognition(MaiBotPlugin):
         if not versions:
             return {"action": "continue"}
         limits = await offload(self.active_thresholds)
+        default_gate = await offload(self._default_gate)
         versions_key = tuple(sorted(versions.items()))
         # Thresholds belong in the cache key: changing one must not reuse the up
         # to 512 images judged under the previous gate.
@@ -193,7 +275,7 @@ class CharacterRecognition(MaiBotPlugin):
                         self._image_cache[key] = prediction
                         if digest:
                             phash_index[key] = digest
-                    policy = select_top(prediction.get("results", []), limits)
+                    policy = select_top(prediction.get("results", []), limits, default=default_gate)
                     top = policy["top1"]
                     if self.config.chat_capture:
                         # Never on the message path: ingest decodes and hashes the
@@ -226,6 +308,7 @@ class CharacterRecognition(MaiBotPlugin):
         if scope != "self":
             return
         await offload(self.service.update_config, self.config.worker_python)
+        await offload(self.sync_threshold)
         await self.sync_characters()
 
     def _schedule_capture(self, raw: bytes, results: list) -> None:
@@ -681,7 +764,7 @@ class CharacterRecognition(MaiBotPlugin):
             "character": character,
             "input_size": self.config.input_size,
             "threshold": await offload(self.service.store.threshold, character),
-            "threshold_default": DEFAULT_THRESHOLD,
+            "threshold_default": await offload(self._default_gate),
             **await offload(self.service.store.training_readiness, character),
         }
 
@@ -796,18 +879,30 @@ class CharacterRecognition(MaiBotPlugin):
                     "matrix": f"真“非{character}” → 非{character}/是{character}：{m['confusion_matrix'][0][0]}/{m['confusion_matrix'][0][1]}；真“{character}” → 非{character}/是{character}：{m['confusion_matrix'][1][0]}/{m['confusion_matrix'][1][1]}",
                 }
             )
+        # 0.11.0 / D13: the plain-language summary. Older wording ("留出评测",
+        # "评测口径", "跨版本可比") was jargon for admins; keep the numbers but
+        # say what they mean. technical JSON field names stay untouched.
+        kind = "历史留出评测" if report["historical_test"] else "首次封存测试"
+        comparable = (
+            "这次和上次用的考卷、答案都没变，可以和以前的报告直接对比"
+            if report["comparable_to_previous"]
+            else "考卷或答案变了，和以前的报告不能直接对比"
+        )
         readable = (
-            f"角色「{character}」 · 所选第{stored_selection['epoch']}轮 · 总用时{report['total_seconds']:.1f}秒"
-            f" · 训练（含验证）{report['training_seconds_including_validation']:.1f}秒\n{summary['评测性质']} · {summary['比较提示']}\n"
-            f"指标按当前判定阈值 {current:.2f} 重算（训练时评测口径 {selection_threshold:.2f}）\n"
-            f"核验：{'通过' if report['audit']['passed'] else '未通过'}"
+            f"角色「{character}」 · 用的是第{stored_selection['epoch']}轮模型 · 总用时{report['total_seconds']:.1f}秒"
+            f"（训练含验证 {report['training_seconds_including_validation']:.1f}秒）\n"
+            f"评测方式：拿一批没参与训练的图当考卷（{kind}），考的是真实识别水平，不是背答案\n"
+            f"{comparable}\n"
+            f"指标按当前判定阈值 {current:.2f} 重算（训练时评测用的是 {selection_threshold:.2f}）："
+            f"阈值就是得分到多少算「是」，改它只影响判定、不用重新训练\n"
+            f"核验：{'通过（模型没有偷看考卷，输出数值正常）' if report['audit']['passed'] else '未通过'}"
         )
         name = time.strftime("训练 %m-%d %H:%M", time.localtime(row["created"])) + (
             f" · {row['character']}" if row.get("character") else ""
         )
         if eval_metrics:
             readable += (
-                f"\n评估集（{eval_metrics['count']}张，跨版本可比）："
+                f"\n评估集（{eval_metrics['count']}张，每次训练都是同一批图，所以能跨版本比较）："
                 f"精确率 {eval_metrics['precision']:.0%} · 召回 {eval_metrics['recall']:.0%}"
             )
         for row_ in rows:
@@ -820,7 +915,7 @@ class CharacterRecognition(MaiBotPlugin):
             "technical": json.dumps(summary, ensure_ascii=False),
             "threshold": {
                 "current": current,
-                "default": DEFAULT_THRESHOLD,
+                "default": await offload(self._default_gate),
                 "selection": selection_threshold,
                 "band": JUDGMENT_BAND,
                 "suggested": suggestion,
@@ -837,6 +932,7 @@ class CharacterRecognition(MaiBotPlugin):
         rows = [r for r in await offload(self.service.store.models) if not character or r.get("character") in {"", character}]
         selection = await offload(self.service.store.model_selection, character)
         active, previous = selection["active"], selection["previous"]
+        default = selection.get("default", DEFAULT_THRESHOLD)
         sizes = await offload(self.service.store.model_sizes)
         previous_row = next((row for row in rows if row["id"] == previous), None)
         for r in rows:
@@ -860,7 +956,7 @@ class CharacterRecognition(MaiBotPlugin):
             "can_rollback": previous_row is not None,
             "rollback_text": f"回退目标：{previous_row['name']}" if previous_row else "无可回退版本",
             "threshold": selection["threshold"],
-            "threshold_default": DEFAULT_THRESHOLD,
+            "threshold_default": selection.get("default", DEFAULT_THRESHOLD),
         }
 
     @API("self_threshold_apply", version="1")
@@ -954,10 +1050,10 @@ class CharacterRecognition(MaiBotPlugin):
         hits = [r for r in result.get("results", []) if r.get("status") == "ok"]
         if hits:
             result["summary"] = "；".join(
-                f"{r['character']} · 得分 {r['score']:.3f}（{r['judgment']} · 阈值 {r.get('threshold', DEFAULT_THRESHOLD):.2f}）"
+                f"{r['character']} · 得分 {r['score']:.3f}（{r['judgment']} · 阈值 {r.get('threshold', self._default_gate()):.2f}）"
                 for r in hits
             )
-            result.update(select_top(hits, {}))
+            result.update(select_top(hits, {}, default=self._default_gate()))
         else:
             result["summary"] = f"识别未完成：{result.get('error') or result.get('status')}"
         result["version_text"] = "模型版本：" + "；".join(f"{r['character']}:{r.get('version', '')[:8]}" for r in hits)
@@ -1043,7 +1139,7 @@ class CharacterRecognition(MaiBotPlugin):
             result = {**result, "results": [r for r in result["results"] if r.get("character") == character]}
         # Keep every score for debugging; add the same aggregation the prompt path
         # uses so the model can tell "one clear answer" from "too close to call".
-        return self._tool_result({**result, **select_top(result.get("results", []), {})})
+        return self._tool_result({**result, **select_top(result.get("results", []), {}, default=self._default_gate())})
 
 
 def create_plugin() -> CharacterRecognition:

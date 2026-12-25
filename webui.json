@@ -579,7 +579,7 @@
               "max_length": 32
             }
           },
-          "confirmation": "恢复该角色的默认判定阈值（0.60）？"
+          "confirmation": "恢复该角色的默认判定阈值？"
         },
         "test_upload": {
           "api": "self_test_upload",
@@ -870,7 +870,7 @@
               "max_length": 32
             }
           },
-          "confirmation": "恢复该角色的默认判定阈值（0.60）？"
+          "confirmation": "恢复该角色的默认判定阈值？"
         },
         "test_upload": {
           "api": "self_test_upload",

@@ -373,6 +373,31 @@ def test_threshold_controls_are_wired():
     assert "function thresholdPanel(" in html
 
 
+def test_threshold_copy_does_not_hardcode_the_default_number():
+    """0.11.0 / D10: the global default is configurable, so the confirmation
+    must not claim 0.60 any more."""
+    data = json.loads((ROOT / "webui.json").read_text(encoding="utf-8"))
+    confirmations = []
+    for page in data["pages"]:
+        for action in page["actions"].values():
+            text = action.get("confirmation")
+            if text:
+                confirmations.append(text)
+    reset = [text for text in confirmations if "默认判定阈值" in text]
+    assert reset, "reset_threshold confirmation missing"
+    assert all("0.60" not in text and "0.6" not in text for text in reset)
+    html = read_source()
+    assert "恢复默认 ${t.default.toFixed(2)}" in html
+
+
+def test_report_table_has_plain_language_notes():
+    """0.11.0 / D13: header notes explain what each metric looks at."""
+    html = read_source()
+    assert "怎么读这些指标" in html
+    for keyword in ("判为该角色的结果里", "真的是该角色的图里", "精确率和召回率的综合分", "所有图里判对的比例"):
+        assert keyword in html
+
+
 def test_generated_pages_are_in_sync():
     source = read_source()
     markers = ("[...selected].join(',')", "20 * 1024 * 1024", "${key}_value", "selected.clear();")
