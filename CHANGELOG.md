@@ -51,10 +51,17 @@
   `tests/test_threshold_config.py` 11 条（真实 SDK 下 schema 的 min/max/slider、非法值兜底、
   旧配置升级补齐、`sync_threshold` / `on_config_update` 同步）；`test_thresholds.py`、
   `test_scores.py`、`test_annotation_policy.py`、`test_tool.py`、`test_webui_contract.py` 补用例。
+- 全量测试：含 torch 完整环境变更集口径（`tests/` 去掉 `test_security_audit.py` 与
+  `test_release_gate.py`）**343 collected**；本机 devkit venv 无 torch，四个 torch 模块
+  整模块不收集，对应 323 collected，差额 20 条 = `test_cpu_acceptance` 1 +
+  `test_input_size` 8 + `test_performance_optimizations` 9 + `test_resume` 2（与 0.10.0
+  同口径）。本版新增 35 条收集条目（468 → 503）：`test_capture_splits` +5、
+  `test_threshold_config` +11、`test_thresholds` +15（5 个新用例含两组参数化）、
+  `test_scores` +1、`test_annotation_policy` +1、`test_webui_contract` +2。
 - 门禁（唯一入口 `gate.sh`，全新 `--basetemp`）：`check_plugin` PASS 76 / WARN 14 / FAIL 0；
   `smoke_test` PASS；`pytest` **492 passed / 15 skipped**（全量 503 collected = 492 passed
   + 11 条用例级 skip；摘要 15 skipped 另含 4 个 torch 模块整模块 skip）；汇总
-  **PASS 3 / SKIP 0 / FAIL 0**。明细与真实 SDK 子进程验证见 `VALIDATION.md`。
+  **PASS 3 / SKIP 0 / FAIL 0**。
 
 ## 0.10.0 · 2026-12-25（WebUI 图片标注 / 识别测试页允许上传动图）
 

@@ -468,10 +468,15 @@ python scripts/check_submission.py . --plugin-id org.civetc.char-recog
     `merge_plugin_config_data` + `rebuild_plugin_config_data` 后补出
     `default_threshold: 0.6` 与 `0.4.0`；`sync_threshold` 持久化 0.75 / 非数字回退 0.60；
     `on_config_update` 只有 `scope="self"` 才写默认阈值。
-  - `test_thresholds.py` +5（全局默认写读回退、非法值拒绝、损坏 setting 回退、覆盖优先、
-    `model_selection` 暴露默认）、`test_scores.py` +1（`select_top(default=0.5)` 生效且
-    单角色覆盖仍优先）、`test_annotation_policy.py` +1（报告默认阈值来自 store）、
-    `test_webui_contract.py` +2（恢复默认文案不含写死 0.60、报告表头旁注）。
+  - `test_thresholds.py` +15（5 个新用例含两组参数化：全局默认写读回退、非法值拒绝、
+    损坏 setting 回退、覆盖优先、`model_selection` 暴露默认）、`test_scores.py` +1
+    （`select_top(default=0.5)` 生效且单角色覆盖仍优先）、`test_annotation_policy.py`
+    +1（报告默认阈值来自 store）、`test_webui_contract.py` +2（恢复默认文案不含写死
+    0.60、报告表头旁注）。
+- **收集口径**：本版 468 → 503（+35）；含 torch 完整环境变更集口径（去掉
+  `test_security_audit.py` / `test_release_gate.py`）**343 collected**，本机无 torch
+  为 323 collected，差额 20 条 = `test_cpu_acceptance` 1 + `test_input_size` 8 +
+  `test_performance_optimizations` 9 + `test_resume` 2（与 0.10.0 同口径）。
 - **门禁（唯一入口 `gate.sh`，全新 `--basetemp`）**：`check_plugin` PASS 76 / WARN 14 /
   FAIL 0；`smoke_test` PASS；`pytest` **492 passed / 15 skipped**（503 collected =
   492 passed + 11 条用例级 skip；摘要 15 skipped 另含 4 个 torch 模块整模块 skip）；
