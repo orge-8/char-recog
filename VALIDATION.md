@@ -418,3 +418,32 @@ python scripts/check_submission.py . --plugin-id org.civetc.char-recog
 - 发布包 `dist/char-recog-0.8.1.zip`：**9,856,834 字节 / 32 个文件**（解压后 11,514,061 字节），SHA256 `94e668ffd51fb2424f57722a5985a9ac5268560275bebfe62eaf45068bb4322d`。
 
 **边界**：这是官方源码的真实 loader/WebUI schema 与 SDK 2.21 运行验证，不是完整启动 MaiBot 服务并登录 dashboard 的端到端截图验证；完整 Bot 启动、消息投递和真机 dashboard 仍建议部署后复核。
+
+## 2026-12-25 · WebUI 图片标注 / 识别测试页允许上传动图（0.10.0）
+
+本版只改插件页内上传路径：`webui/index.html` 新增 GIF / APNG / 动态 WebP 内容嗅探与首帧压平，
+静态 JPEG/PNG/WebP 逐字节原样上传；后端（`plugin.py` / `recog/*` / `webui.json`）一行未动。
+
+- **静态契约**：新增 `tests/test_upload_animation.py` 8 条（嗅探要素、首帧压平优先无损 PNG、
+  超大回退白底 JPEG、静态图原样、两个入口共用、后端签名不变），
+  `test_webui_scripts.py` + `test_webui_contract.py` 全绿。
+- **真实浏览器验收 38/38**：headless Edge（CDP）+ 真实 iframe + 真实 CSP 沙箱 + 最小
+  `maibot` 桥桩，`images`（标注页）与 `test`（识别测试页）各跑一遍；6 个真实文件
+  （5 帧 GIF / APNG / 动态 WebP、单帧 GIF、静态 PNG、静态 WebP、被拦截的 `notes.txt`）
+  经 `DataTransfer` 注入真实 `input.files` 并派发 `change`。校验 `maibot.upload` 收到的字节：
+  三个动图均变为静态首帧 PNG（PIL 解码首像素 `(255,0,0)`、`is_animated=False`），
+  静态 PNG / 静态 WebP 逐字节相等，被拦截文件给出预期错误提示，行状态与上传 args 正确。
+- **变更集收集数**：含 torch 完整口径 **308 collected**（`tests/` 去掉 `test_security_audit.py`
+  与 `test_release_gate.py`）；本机 devkit venv 无 torch 时为 **288 collected**，差额 20 条 =
+  `test_cpu_acceptance` 1 + `test_input_size` 8 + `test_performance_optimizations` 9 +
+  `test_resume` 2（只读 torch 桩核对，桩环境下 `test_release_gate.py` 计数门禁 1 passed）。
+- **门禁（唯一入口 `gate.sh`，加全新 `--basetemp`）**：`check_plugin` PASS 76 / WARN 14 / FAIL 0；
+  `smoke_test` PASS；`pytest` **457 passed / 15 skipped**（全量 468 collected = 457 passed
+  + 11 条用例级 skip；摘要 15 skipped 另含 4 个 torch 模块整模块 skip，不占 collected 条目）；
+  汇总 **PASS 3 / SKIP 0 / FAIL 0**。
+- **环境备注**：`gate.sh` 不带 `--basetemp` 时，全量 `pytest` 会清理系统 Temp 里 166 个历史残留，
+  在沙箱内触发批量删除确认被 SIGTERM 拦停（与 0.9.0 同因，与改动无关）。加
+  `PYTEST_ADDOPTS="--basetemp=<系统 Temp 下新建目录>"` 即一次跑通。
+
+**未验证项**：未在 MaiBot 1.5.0 真机上加载并登录 dashboard 截图复核；宿主侧放行动图原件
+（前端 MIME 白名单 / 服务端 `validate_image` / `upload-image.ts` 动画压缩）不在本版范围。

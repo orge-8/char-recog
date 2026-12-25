@@ -1,5 +1,66 @@
 # 更新日志
 
+## 0.10.0 · 2026-12-25（WebUI 图片标注 / 识别测试页允许上传动图）
+
+宿主的图片上传通道只收静态 JPEG/PNG/WebP（`upload_store.validate_image()` 与
+`plugin-custom-page.ts` 的 MIME 白名单），动图原件到不了插件。本版在**插件页内**
+把动图压成首帧静态图再走原有上传通道：标注页与识别测试页都能选 GIF / APNG /
+动态 WebP，后端 API、数据库结构与识别逻辑一行未动。
+
+### 行为
+
+- **接受三种动图容器**：GIF（含单帧 GIF——宿主容器白名单里没有 GIF）、APNG
+  （PNG 的 `acTL` 块）、动态 WebP（`VP8X` 动画位）。按文件头嗅探、不看扩展名。
+- **首帧压平**：页面用 `createImageBitmap` 取首帧画到 canvas，先输出无损 PNG
+  （保留透明通道，长边钳到 4000）；PNG 超过 20 MiB 时回退白底 JPEG（与宿主大图
+  压缩行为一致）。动图上传后的文件名改为 `.png`/`.jpg`。
+- **静态图零改动**：静态 JPEG/PNG/WebP 逐字节原样上传，不经过 canvas。
+- **预览锁静态首帧**：上传列表预览用压平后的静态首帧 blob，不再让 `<img>` 播原动图。
+- **文案明示**：dropzone 改为「JPEG / PNG / WebP / GIF · 动图取首帧 · 长边自动限制到
+  4000 像素」；动图行状态显示「GIF/APNG/动态 WebP 已取首帧，等待上传」。
+- **两个入口同路径**：标注页（`library`）与识别测试页（`recognition`）共用
+  `addFiles` / `startUpload`，行为一致；`test_upload` 的识别与历史记录同样只见首帧。
+- **判重接受合并**：WebUI 路径落库是静态首帧，两张「首帧相同、后续帧不同」的动图
+  会被判为同一张（返回「图片已存在，复用原标注」）。聊天捕获路径的原件保留语义不变。
+
+### 不改的东西
+
+- `plugin.py` / `recog/*` / `webui.json` 不动：上传仍是 `upload_id` 参数、20 MiB /
+  4000 万像素口径、`image_max_edge: 4000` 不变；不存动图原件、不多帧聚合。
+- 宿主侧放行（前端 MIME 白名单 / 服务端 `validate_image` / `upload-image.ts` 的大图
+  压缩）留作后续事项，不在本版范围。
+
+### 验证
+
+- 新增 `tests/test_upload_animation.py` 8 条静态契约（嗅探要素、首帧压平、静态图
+  原样路径、两个入口一致、后端签名不变）；`test_webui_scripts.py` 与
+  `test_webui_contract.py` 全绿。
+- **真实浏览器验收 38/38**：headless Edge + 真实 iframe + 真实 CSP 沙箱 + 最小
+  maibot 桥桩，两个页面各跑一遍：6 个真实文件（5 帧 GIF/APNG/动态 WebP + 单帧 GIF
+  + 静态 PNG + 静态 WebP + 被拦截的 text）经真实 `input.files` 注入，验证上传到达
+  `maibot.upload` 的字节：三个动图都变成静态首帧 PNG（PIL 解码首像素 (255,0,0)），
+  静态 PNG / 静态 WebP 逐字节相等，全部 `is_animated=False`，行状态与 args 正确。
+- 全量测试：含 torch 的完整环境 **308 collected**（口径：`tests/` 去掉
+  `test_security_audit.py` 与 `test_release_gate.py` 的变更集口径；本机 devkit
+  venv 无 torch，四个 torch 模块整模块不收集，对应 288 collected，差额 20 条 =
+  `test_cpu_acceptance` 1 + `test_input_size` 8 + `test_performance_optimizations`
+  9 + `test_resume` 2，已用只读桩核对收集数）。
+
+### 环境备注
+
+- 门禁 `gate.sh` 的全量 `pytest` 不带 `--basetemp`，会清理系统默认临时目录里累积的
+  166 个历史残留，在沙箱内触发批量删除确认导致进程被 SIGTERM 拦停（与 0.9.0 同因，
+  与本轮改动无关）。给门禁加 `PYTEST_ADDOPTS="--basetemp=<系统 Temp 下新建目录>"` 后
+  一次跑通：`check_plugin` PASS 76 / WARN 14 / FAIL 0、`smoke_test` PASS、
+  `pytest` **457 passed / 15 skipped**，汇总 **PASS 3 / SKIP 0 / FAIL 0**。
+  468 collected = 457 passed + 11 条用例级 skip；摘要里的 15 skipped 含 4 个
+  torch 模块整模块 skip（每个模块一条 skip 记录，不占 collected 条目）。
+
+### 决策记录
+
+`docs/decisions-animated-images.md` 追加 D26–D33（拷打强度=拷打；路线 C；三种容器
+一起；UI 明示 A；判重接受合并）。
+
 ## 0.9.0 · 2026-11-23（八个下拉换自定义面板 · 键盘选择能力移除）
 
 适配「方角工业风」主题（endfield-theme）的形状与配色。**识别逻辑、提示文案、
