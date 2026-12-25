@@ -70,6 +70,11 @@
 - 兼容区间实测：官方最新 MaiBot v1.5.0（2026-12-20）/ SDK 2.24.0；本地 1.5.0 源码 +
   devkit SDK 2.24.0 严格模式加载通过（51 组件 / 6 页 / 无告警）。发布前提交自查
   `check_submission.py` PASS 25 / FAIL 0 / WARN 4（均为既有项，非本版引入）。
+- **CI（未装 SDK 的环境）**：`tests/test_threshold_config.py` 的 8 条真 SDK 子进程
+  用例在 `maibot_sdk` 缺失时输出 skip 标记，测试侧 `pytest.skip`，不再抛
+  `ModuleNotFoundError`；无 SDK 环境全量跑为 484 passed / 23 skipped / 0 failed
+  （本地模拟屏蔽 `maibot_sdk` 验证，对应 GitHub Actions 只装
+  `pytest pillow numpy psutil` 的环境）。
 
 ## 0.10.0 · 2026-12-25（WebUI 图片标注 / 识别测试页允许上传动图）
 
